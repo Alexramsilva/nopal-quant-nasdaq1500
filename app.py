@@ -54,7 +54,9 @@ st.markdown(
 if not RUST_AVAILABLE:
     st.error(
         "No se pudo cargar el motor Rust `nopal_engine`. "
-        "Activa el entorno virtual y ejecuta `maturin develop --release`. "
+        "En Streamlit Community Cloud verifica que `packages.txt` incluya "
+        "rustc, cargo y build-essential, y que `requirements.txt` incluya `-e .`. "
+        "Después reinicia el despliegue. "
         f"Detalle: {RUST_IMPORT_ERROR}"
     )
     st.stop()

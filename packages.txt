@@ -1,0 +1,4 @@
+build-essential
+cargo
+rustc
+pkg-config

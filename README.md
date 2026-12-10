@@ -97,3 +97,18 @@ nopal_quant_nasdaq1500/
 └── src/
     └── lib.rs
 ```
+
+## Despliegue en Streamlit Community Cloud (motor Rust)
+
+Para que `nopal_engine` se compile durante el despliegue:
+
+1. Sube al repositorio de GitHub el contenido de esta carpeta, incluyendo `Cargo.toml`, `pyproject.toml`, `src/`, `requirements.txt` y `packages.txt`.
+2. En Streamlit Community Cloud configura `app.py` como archivo principal.
+3. En **Advanced settings**, selecciona una versión de Python compatible (recomendado: Python 3.11).
+4. Confirma que `packages.txt` esté en la raíz del repositorio. Instala las herramientas del sistema `build-essential`, `cargo`, `rustc` y `pkg-config`.
+5. `requirements.txt` incluye `-e .`; esto hace que pip instale el proyecto local usando el backend Maturin declarado en `pyproject.toml`, compilando la extensión `nopal_engine`.
+6. Reinicia o vuelve a desplegar la aplicación después de subir los cambios.
+
+Si el despliegue falla, revisa los registros de instalación. En particular, busca errores de `rustc`, `cargo`, `maturin` o `pyo3`. La primera compilación puede tardar más porque Cargo descarga y compila las dependencias Rust.
+
+**Importante:** `packages.txt` y `-e .` son necesarios para compilar el motor en el servidor; ejecutar `maturin develop` en tu computadora no instala el módulo en Streamlit Community Cloud.
