@@ -18,60 +18,154 @@ except Exception as exc:
 
 NASDAQ_URL = "https://api.nasdaq.com/api/screener/stocks"
 HEADERS = {
-    "User-Agent": "Mozilla/5.0",
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) "
+        "Chrome/131.0.0.0 Safari/537.36"
+    ),
     "Accept": "application/json, text/plain, */*",
+    "Accept-Language": "en-US,en;q=0.9",
     "Origin": "https://www.nasdaq.com",
     "Referer": "https://www.nasdaq.com/",
+    "Sec-Fetch-Site": "same-site",
+    "Sec-Fetch-Mode": "cors",
+    "Sec-Fetch-Dest": "empty",
 }
+
 
 @st.cache_data(ttl=24 * 60 * 60, show_spinner=False)
 def load_nasdaq_companies(limit=1500):
+    """Obtiene empresas Nasdaq y las ordena por capitalización bursátil."""
     rows = []
     offset = 0
     page_size = 5000
-    while len(rows) < limit:
-        response = requests.get(
-            NASDAQ_URL,
-            params={"tableonly": "true", "limit": page_size, "offset": offset, "exchange": "nasdaq"},
-            headers=HEADERS,
-            timeout=30,
-        )
-        response.raise_for_status()
-        payload = response.json()
-        data = payload.get("data") or {}
-        batch = data.get("rows") or []
-        if not batch:
-            break
-        rows.extend(batch)
-        if len(batch) < page_size:
-            break
-        offset += page_size
+
+    with requests.Session() as session:
+        session.headers.update(HEADERS)
+
+        while len(rows) < limit:
+            params = {
+                "tableonly": "true",
+                "limit": page_size,
+                "offset": offset,
+                "download": "true",
+                "exchange": "nasdaq",
+            }
+
+            batch = None
+            last_error = None
+
+            for attempt in range(3):
+                try:
+                    response = session.get(
+                        NASDAQ_URL,
+                        params=params,
+                        timeout=45,
+                    )
+                    response.raise_for_status()
+                    payload = response.json()
+                    data = payload.get("data") or {}
+
+                    # Nasdaq normalmente devuelve data.rows; se contempla
+                    # también la estructura anidada data.table.rows.
+                    batch = data.get("rows") or []
+                    if not batch and isinstance(data.get("table"), dict):
+                        batch = data["table"].get("rows") or []
+
+                    if not batch:
+                        status = payload.get("status") or {}
+                        raise RuntimeError(
+                            "Nasdaq respondió sin filas. "
+                            f"HTTP {response.status_code}; "
+                            f"status={status}; "
+                            f"data_keys={list(data.keys())}; "
+                            f"respuesta={response.text[:400]}"
+                        )
+                    break
+
+                except Exception as exc:
+                    last_error = str(exc)
+                    batch = None
+                    if attempt < 2:
+                        time.sleep(2 * (attempt + 1))
+
+            if batch is None:
+                raise RuntimeError(
+                    "No fue posible obtener datos del screener de Nasdaq "
+                    f"después de 3 intentos. Último error: {last_error}"
+                )
+
+            rows.extend(batch)
+            if len(batch) < page_size:
+                break
+            offset += page_size
 
     df = pd.DataFrame(rows)
     if df.empty:
-        raise RuntimeError("Nasdaq no devolvió registros. Intenta nuevamente más tarde.")
+        raise RuntimeError(
+            "Nasdaq no devolvió empresas. Comprueba el acceso al endpoint "
+            "desde Streamlit Cloud e inténtalo nuevamente."
+        )
 
-    if "symbol" not in df or "marketCap" not in df:
-        raise RuntimeError(f"La respuesta de Nasdaq cambió de formato. Columnas recibidas: {list(df.columns)}")
+    if "symbol" not in df.columns:
+        raise RuntimeError(
+            "La respuesta de Nasdaq no contiene la columna symbol. "
+            f"Columnas recibidas: {list(df.columns)}"
+        )
+
+    # Algunas respuestas pueden nombrar la capitalización market_cap
+    # y otras marketCap.
+    market_cap_column = next(
+        (col for col in ("marketCap", "market_cap") if col in df.columns),
+        None,
+    )
+    if market_cap_column is None:
+        raise RuntimeError(
+            "La respuesta de Nasdaq no contiene la capitalización bursátil. "
+            f"Columnas recibidas: {list(df.columns)}"
+        )
 
     df["market_cap_num"] = pd.to_numeric(
-        df["marketCap"].astype(str).str.replace(r"[$,]", "", regex=True), errors="coerce"
+        df[market_cap_column].astype(str).str.replace(r"[$,]", "", regex=True),
+        errors="coerce",
     )
-    # Excluir instrumentos que no representan empresas ordinarias, en la medida en que
-    # el nombre del instrumento permita identificarlos. La clasificación debe revisarse.
+
+    # Excluir instrumentos que no representan acciones ordinarias cuando
+    # la información del screener permite identificarlos.
     excluded = r"\b(ETF|ETN|WARRANT|RIGHTS?|UNITS?|PREFERRED|DEPOSITARY)\b"
-    if "name" in df:
-        df = df[~df["name"].astype(str).str.contains(excluded, case=False, regex=True, na=False)]
-    if "isETF" in df:
-        df = df[df["isETF"].astype(str).str.lower().isin(["false", "0", "no"])]
-    if "isTestIssue" in df:
-        df = df[df["isTestIssue"].astype(str).str.lower().isin(["false", "0", "no"])]
+    if "name" in df.columns:
+        df = df[
+            ~df["name"].astype(str).str.contains(
+                excluded, case=False, regex=True, na=False
+            )
+        ]
+    if "isETF" in df.columns:
+        df = df[
+            df["isETF"].astype(str).str.lower().isin(["false", "0", "no"])
+        ]
+    if "isTestIssue" in df.columns:
+        df = df[
+            df["isTestIssue"].astype(str).str.lower().isin(["false", "0", "no"])
+        ]
 
     df = df.dropna(subset=["market_cap_num"])
     df = df.drop_duplicates(subset=["symbol"])
     df = df.sort_values("market_cap_num", ascending=False).head(limit)
-    df = df.rename(columns={"symbol": "Ticker", "name": "Empresa", "marketCap": "Capitalización reportada"})
-    return df[[c for c in ["Ticker", "Empresa", "Capitalización reportada", "market_cap_num"] if c in df.columns]].reset_index(drop=True)
+
+    df = df.rename(
+        columns={
+            "symbol": "Ticker",
+            "name": "Empresa",
+            market_cap_column: "Capitalización reportada",
+        }
+    )
+    return df[
+        [
+            col for col in
+            ["Ticker", "Empresa", "Capitalización reportada", "market_cap_num"]
+            if col in df.columns
+        ]
+    ].reset_index(drop=True)
 
 @st.cache_data(ttl=6 * 60 * 60, show_spinner=False)
 def download_prices(tickers, period):
