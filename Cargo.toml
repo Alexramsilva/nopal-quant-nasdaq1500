@@ -1,5 +1,5 @@
 [package]
-name = "nopal-quant-engine"
+name = "nopal-quant-nasdaq1500"
 version = "0.1.0"
 edition = "2021"
 

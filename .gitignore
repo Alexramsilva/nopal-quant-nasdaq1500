@@ -2,8 +2,4 @@
 __pycache__/
 *.py[cod]
 target/
-*.so
-*.pyd
-*.dll
-*.dylib
-.streamlit/secrets.toml
+.DS_Store
