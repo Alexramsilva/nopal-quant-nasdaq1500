@@ -1,3 +1,4 @@
+
 [package]
 name = "nopal-quant-nasdaq1500"
 version = "0.1.0"
@@ -8,7 +9,7 @@ name = "nopal_engine"
 crate-type = ["cdylib"]
 
 [dependencies]
-pyo3 = { version = "0.23.5", features = ["extension-module"] }
+pyo3 = { version = "0.26.0", features = ["extension-module"] }
 rayon = "1.10"
 rand = "0.8"
 rand_chacha = "0.3"
